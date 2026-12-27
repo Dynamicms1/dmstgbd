@@ -10,6 +10,7 @@ import {
   Database,
   Edit3,
   Eye,
+  EyeOff,
   KeyRound,
   Lock,
   LogOut,
@@ -55,6 +56,7 @@ import {
   changeEmployeeStatus,
   createEmployeeProfile,
   decideApprovalRequest,
+  deleteEmployeeAccount,
   deleteUnusedRole,
   generateEmployeeId,
   grantTemporaryPermission,
@@ -108,6 +110,7 @@ export function UserManagementView() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [viewingUser, setViewingUser] = useState<UserProfile | null>(null);
+  const [deletingUser, setDeletingUser] = useState<UserProfile | null>(null);
   const [permTargetUser, setPermTargetUser] = useState<UserProfile | null>(null);
   const [activityFilterUser, setActivityFilterUser] = useState<string>('all');
   const [activityFilterModule, setActivityFilterModule] = useState<string>('all');
@@ -119,10 +122,13 @@ export function UserManagementView() {
     [accessConfig.customDesignations]
   );
   const [newDesigText, setNewDesigText] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [userForm, setUserForm] = useState({
     displayName: '',
     email: '',
     username: '',
+    password: '',
+    confirmPassword: '',
     phone: '',
     photoURL: '',
     designation: 'Cashier',
@@ -249,10 +255,13 @@ export function UserManagementView() {
 
   const openCreateUser = () => {
     setEditingUser(null);
+    setShowPassword(false);
     setUserForm({
       displayName: '',
       email: '',
       username: '',
+      password: '',
+      confirmPassword: '',
       phone: '',
       photoURL: '',
       designation: 'Cashier',
@@ -272,10 +281,13 @@ export function UserManagementView() {
 
   const openEditUser = (u: UserProfile) => {
     setEditingUser(u);
+    setShowPassword(false);
     setUserForm({
       displayName: u.displayName || '',
       email: u.email || '',
       username: u.username || '',
+      password: '',
+      confirmPassword: '',
       phone: u.phone || '',
       photoURL: u.photoURL || '',
       designation: u.designation || 'Cashier',
@@ -296,6 +308,22 @@ export function UserManagementView() {
   const handleSaveUserForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    if (!editingUser) {
+      if (userForm.password.length < 6) {
+        notify(
+          isBn ? 'লগিন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'Login password must be at least 6 characters.',
+          'error'
+        );
+        return;
+      }
+      if (userForm.password !== userForm.confirmPassword) {
+        notify(
+          isBn ? 'পাসওয়ার্ড এবং কনফার্ম পাসওয়ার্ড মিলছে না।' : 'Password and Confirm Password do not match.',
+          'error'
+        );
+        return;
+      }
+    }
     setBusy(true);
     try {
       if (editingUser) {
@@ -322,15 +350,31 @@ export function UserManagementView() {
         });
         notify(isBn ? 'কর্মীর তথ্য আপডেট হয়েছে।' : 'Employee profile updated.', 'success');
       } else {
-        await createEmployeeProfile({
+        const created = await createEmployeeProfile({
           actor: profile,
           existingUsers: users,
-          ...userForm,
+          displayName: userForm.displayName,
+          email: userForm.email,
+          password: userForm.password,
+          username: userForm.username,
+          phone: userForm.phone,
+          photoURL: userForm.photoURL,
+          designation: userForm.designation,
+          department: userForm.department,
+          joiningDate: userForm.joiningDate,
+          address: userForm.address,
+          emergencyContact: userForm.emergencyContact,
+          role: userForm.role,
+          roleId: userForm.roleId,
+          status: userForm.status,
+          dataScope: userForm.dataScope,
+          mustChangePassword: userForm.mustChangePassword,
+          twoFactorEnabled: userForm.twoFactorEnabled,
         });
         notify(
           isBn
-            ? 'নতুন কর্মী প্রোফাইল তৈরি হয়েছে (কোনো প্লেইনটেক্সট পাসওয়ার্ড সংরক্ষণ করা হয়নি)।'
-            : 'Employee profile created securely. Send a password reset link or invite them to sign in with Google.',
+            ? `নতুন কর্মী অ্যাকাউন্ট তৈরি হয়েছে (${created.employeeId} / @${created.username})। এখন ইউজার আইডি ও পাসওয়ার্ড দিয়ে সরাসরি লগিন করতে পারবেন।`
+            : `Employee account created (${created.employeeId} / @${created.username}). They can now sign in directly with User ID/Username/Email and Password.`,
           'success'
         );
       }
@@ -338,6 +382,26 @@ export function UserManagementView() {
       await refreshSection('users');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to save user.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!profile || !deletingUser) return;
+    setBusy(true);
+    try {
+      await deleteEmployeeAccount(profile, deletingUser);
+      notify(
+        isBn
+          ? `${deletingUser.displayName} এর অ্যাকাউন্ট সফলভাবে ডিলিট করা হয়েছে।`
+          : `Deleted user account for ${deletingUser.displayName}.`,
+        'success'
+      );
+      setDeletingUser(null);
+      await refreshSection('users');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to delete user.', 'error');
     } finally {
       setBusy(false);
     }
@@ -865,6 +929,9 @@ export function UserManagementView() {
                                 <button onClick={() => handleLogoutAll(u)} title="Logout All Sessions" className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"><LogOut className="w-3.5 h-3.5 text-rose-600" /></button>
                               </>
                             )}
+                            {isSuperAdmin && !isSelf && !isTargetSuper && (
+                              <button onClick={() => setDeletingUser(u)} title={isBn ? 'ইউজার ডিলিট করুন (সুপার এডমিন)' : 'Delete User (Super Admin Only)'} className="p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-950 cursor-pointer"><Trash2 className="w-3.5 h-3.5 text-red-600" /></button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -904,6 +971,11 @@ export function UserManagementView() {
                     )}
                     {isAdmin && u.uid !== profile?.uid && u.role !== 'super_admin' && (
                       <button onClick={() => handleLogoutAll(u)} className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 cursor-pointer">Logout All</button>
+                    )}
+                    {isSuperAdmin && u.uid !== profile?.uid && u.role !== 'super_admin' && (
+                      <button onClick={() => setDeletingUser(u)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 cursor-pointer">
+                        <Trash2 className="w-3 h-3" /> {isBn ? 'ডিলিট' : 'Delete'}
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1696,7 +1768,9 @@ export function UserManagementView() {
             </div>
             {!editingUser && (
               <div className="p-2.5 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-[11px] text-teal-800 dark:text-teal-200">
-                Employee ID will be auto-generated as <strong>{generateEmployeeId(users)}</strong>. For security, passwords are never stored in Firestore — send a Firebase Auth reset link or use Google Sign-In after creating the profile.
+                {isBn
+                  ? <>অটো-জেনারেটেড এমপ্লয়ি আইডি: <strong>{generateEmployeeId(users)}</strong>। এখানে পাসওয়ার্ড দিয়ে তৈরি করলে কর্মী সরাসরি ইউজার আইডি/ইউজারনেম/ইমেইল ও পাসওয়ার্ড দিয়ে লগিন করতে পারবেন। নিরাপত্তার জন্য পাসওয়ার্ড Firestore-এ সংরক্ষণ করা হয় না।</>
+                  : <>Employee ID will be auto-generated as <strong>{generateEmployeeId(users)}</strong>. This creates a real Firebase Auth login so the employee can immediately sign in using their User ID, Username, or Email and Password. Passwords are never stored in Firestore.</>}
               </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1709,13 +1783,53 @@ export function UserManagementView() {
                 <input required type="email" disabled={!!editingUser} value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-60" />
               </div>
               <div>
-                <label className="block font-medium mb-1">Username</label>
-                <input value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
+                <label className="block font-medium mb-1">Username / User ID</label>
+                <input value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} placeholder="e.g. rahim" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
               </div>
               <div>
                 <label className="block font-medium mb-1">Mobile Number</label>
                 <input value={userForm.phone} onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums" />
               </div>
+              {!editingUser && (
+                <>
+                  <div>
+                    <label className="block font-medium mb-1">{isBn ? 'লগিন পাসওয়ার্ড *' : 'Login Password *'}</label>
+                    <div className="relative">
+                      <input
+                        required
+                        minLength={6}
+                        type={showPassword ? 'text' : 'password'}
+                        value={userForm.password}
+                        onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                        placeholder={isBn ? 'কমপক্ষে ৬ অক্ষর' : 'Minimum 6 characters'}
+                        autoComplete="new-password"
+                        className="w-full pl-3 pr-9 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-2 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+                        title={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">{isBn ? 'কনফার্ম পাসওয়ার্ড *' : 'Confirm Password *'}</label>
+                    <input
+                      required
+                      minLength={6}
+                      type={showPassword ? 'text' : 'password'}
+                      value={userForm.confirmPassword}
+                      onChange={(e) => setUserForm({ ...userForm, confirmPassword: e.target.value })}
+                      placeholder={isBn ? 'পাসওয়ার্ড পুনরায় লিখুন' : 'Re-enter password'}
+                      autoComplete="new-password"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                </>
+              )}
               <div>
                 <label className="block font-medium mb-1">Designation (Separate from Role)</label>
                 <select value={userForm.designation} onChange={(e) => setUserForm({ ...userForm, designation: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950">
@@ -1817,6 +1931,46 @@ export function UserManagementView() {
               <div><span className="text-slate-500">Emergency Contact:</span><div>{viewingUser.emergencyContact || '-'}</div></div>
               <div><span className="text-slate-500">Joining Date:</span><div>{viewingUser.joiningDate || '-'}</div></div>
               <div className="col-span-2"><span className="text-slate-500">Address:</span><div>{viewingUser.address || '-'}</div></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── DELETE USER CONFIRMATION MODAL (SUPER ADMIN ONLY) ─────── */}
+      {deletingUser && isSuperAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900 rounded-xl w-full max-w-md p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-red-600 flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                {isBn ? 'ইউজার অ্যাকাউন্ট ডিলিট করুন' : 'Delete User Account'}
+              </h3>
+              <button onClick={() => setDeletingUser(null)} className="p-1 cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="space-y-2 text-slate-700 dark:text-slate-300">
+              <p>
+                {isBn
+                  ? <>আপনি কি নিশ্চিতভাবে <strong>{deletingUser.displayName}</strong> ({deletingUser.employeeId || deletingUser.email}) এর অ্যাকাউন্ট ডিলিট করতে চান?</>
+                  : <>Are you sure you want to delete the account for <strong>{deletingUser.displayName}</strong> ({deletingUser.employeeId || deletingUser.email})?</>}
+              </p>
+              <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-300">
+                {isBn
+                  ? 'এটি ইউজারের প্রোফাইল, ইউজারনেম লগিন ম্যাপিং এবং ERP অ্যাক্সেস সাথে সাথে বাতিল করে দেবে। প্রয়োজনে Firebase Console → Authentication থেকেও Auth লগিন রেকর্ড মুছে ফেলতে পারেন।'
+                  : 'This immediately removes the user profile, login directory mapping, and all ERP access. You may also remove the email login entry in Firebase Console → Authentication if desired.'}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setDeletingUser(null)} className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">
+                {isBn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmDeleteUser}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer disabled:opacity-60"
+              >
+                {busy ? (isBn ? 'ডিলিট হচ্ছে...' : 'Deleting...') : (isBn ? 'হ্যাঁ, ডিলিট করুন' : 'Delete Account')}
+              </button>
             </div>
           </div>
         </div>

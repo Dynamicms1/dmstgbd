@@ -10,7 +10,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { sendPasswordResetEmail } from 'firebase/auth';
+import { deleteApp, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  sendPasswordResetEmail,
+  signOut,
+} from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, COMPANY_ID, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccessConfig,
@@ -122,17 +129,58 @@ export function generateEmployeeId(existingUsers: UserProfile[]): string {
   return `EMP-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
+export function normalizeLoginKey(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 80);
+}
+
 /**
- * Registers a pre-provisioned employee profile in Firestore.
+ * Resolves a login identifier (email, username, or Employee ID) to a Firebase Auth email.
+ */
+export async function resolveLoginEmail(identifier: string): Promise<string> {
+  const trimmed = identifier.trim().toLowerCase();
+  if (!trimmed) {
+    throw new Error('Please enter your Email, User ID, or Username.');
+  }
+  if (trimmed.includes('@')) {
+    return trimmed;
+  }
+  const key = normalizeLoginKey(trimmed);
+  if (!key) {
+    throw new Error('Invalid User ID or Username format.');
+  }
+  const snap = await getDoc(doc(db, 'loginDirectory', key));
+  if (!snap.exists()) {
+    throw new Error('No account found for this User ID / Username.');
+  }
+  const data = snap.data();
+  if (data.active === false) {
+    throw new Error('This account is inactive or suspended. Contact Super Admin.');
+  }
+  const email = String(data.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    throw new Error('Invalid login mapping for this User ID.');
+  }
+  return email;
+}
+
+/**
+ * Creates a real Firebase Auth account using a secondary app instance so the
+ * currently signed-in Super Admin is NEVER logged out, then saves the employee
+ * profile and loginDirectory mappings in Firestore.
  * SECURITY: Never stores any plain-text or temporary password in Firestore.
- * Firebase Auth sign-in credentials are configured via password reset email / Google Sign-In
- * (or Admin SDK once upgraded beyond Starter Tier).
  */
 export async function createEmployeeProfile(params: {
   actor: UserProfile;
   existingUsers: UserProfile[];
   displayName: string;
   email: string;
+  password: string;
   username?: string;
   phone?: string;
   photoURL?: string;
@@ -164,16 +212,70 @@ export async function createEmployeeProfile(params: {
     throw new Error('An employee profile with this email already exists.');
   }
 
-  const now = new Date().toISOString();
-  const uid = `emp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const employeeId = generateEmployeeId(params.existingUsers);
+  const rawPassword = params.password || '';
+  if (rawPassword.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
 
+  const usernameRaw = (params.username || emailNorm.split('@')[0]).trim();
+  const usernameKey = normalizeLoginKey(usernameRaw);
+  if (
+    usernameKey &&
+    params.existingUsers.some((u) => normalizeLoginKey(u.username) === usernameKey)
+  ) {
+    throw new Error('This Username is already taken by another employee.');
+  }
+
+  const employeeId = generateEmployeeId(params.existingUsers);
+  const employeeIdKey = normalizeLoginKey(employeeId);
+
+  // Create real Firebase Auth user on an isolated secondary app instance
+  const secondaryName = `dms-user-creator-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const secondaryApp = initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+
+  let uid: string;
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, emailNorm, rawPassword);
+    uid = cred.user.uid;
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed') || msg.includes('configuration-not-found')) {
+      throw new Error(
+        'Email/Password sign-in is not enabled yet. Please enable Email/Password under Firebase Console → Authentication → Sign-in method, then try again.'
+      );
+    }
+    if (code === 'auth/email-already-in-use') {
+      throw new Error('This email address already has a Firebase login account.');
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('Password is too weak. Please use at least 6 characters.');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Please enter a valid email address.');
+    }
+    throw new Error(msg || 'Failed to create login account.');
+  } finally {
+    try {
+      await signOut(secondaryAuth);
+    } catch {
+      // Ignore cleanup sign-out errors
+    }
+    try {
+      await deleteApp(secondaryApp);
+    } catch {
+      // Ignore secondary app disposal errors
+    }
+  }
+
+  const now = new Date().toISOString();
   const profile: UserProfile = {
     uid,
     companyId: COMPANY_ID,
     employeeId,
     email: safeStr(emailNorm, 200),
-    username: safeStr(params.username || emailNorm.split('@')[0], 80),
+    username: safeStr(usernameRaw, 80),
     displayName: safeStr(params.displayName, 120),
     phone: safeStr(params.phone, 40),
     photoURL: safeStr(params.photoURL, 1000),
@@ -209,7 +311,25 @@ export async function createEmployeeProfile(params: {
   };
 
   try {
-    await setDoc(doc(db, 'users', uid), profile);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', uid), profile);
+
+    const dirPayload = {
+      companyId: COMPANY_ID,
+      uid,
+      email: safeStr(emailNorm, 200),
+      active: params.status === 'active',
+      updatedAt: now,
+    };
+    if (usernameKey) {
+      batch.set(doc(db, 'loginDirectory', usernameKey), dirPayload);
+    }
+    if (employeeIdKey && employeeIdKey !== usernameKey) {
+      batch.set(doc(db, 'loginDirectory', employeeIdKey), dirPayload);
+    }
+
+    await batch.commit();
+
     await recordSecurityActivity({
       actor,
       action: 'user_create',
@@ -275,6 +395,39 @@ export async function updateEmployeeProfile(params: {
 
   try {
     await updateDoc(doc(db, 'users', target.uid), payload);
+
+    // Keep loginDirectory in sync when Super Admin updates username or status
+    if (actor.role === 'super_admin') {
+      const nextActive =
+        updates.status !== undefined ? updates.status === 'active' : (updates.active ?? target.active);
+      const oldUsernameKey = normalizeLoginKey(target.username);
+      const nextUsernameKey =
+        updates.username !== undefined ? normalizeLoginKey(updates.username) : oldUsernameKey;
+      const empIdKey = normalizeLoginKey(target.employeeId);
+      const emailNorm = safeStr((target.email || '').trim().toLowerCase(), 200);
+
+      if (emailNorm && (updates.username !== undefined || updates.status !== undefined || updates.active !== undefined)) {
+        const dirBatch = writeBatch(db);
+        const dirPayload = {
+          companyId: COMPANY_ID,
+          uid: target.uid,
+          email: emailNorm,
+          active: nextActive,
+          updatedAt: now,
+        };
+        if (oldUsernameKey && oldUsernameKey !== nextUsernameKey && oldUsernameKey !== empIdKey) {
+          dirBatch.delete(doc(db, 'loginDirectory', oldUsernameKey));
+        }
+        if (nextUsernameKey) {
+          dirBatch.set(doc(db, 'loginDirectory', nextUsernameKey), dirPayload);
+        }
+        if (empIdKey) {
+          dirBatch.set(doc(db, 'loginDirectory', empIdKey), dirPayload);
+        }
+        await dirBatch.commit();
+      }
+    }
+
     await recordSecurityActivity({
       actor,
       action: 'user_update',
@@ -777,5 +930,64 @@ export async function sendEmployeePasswordReset(
       reason: error instanceof Error ? error.message.slice(0, 200) : 'Email provider not configured',
     });
     throw error;
+  }
+}
+
+/**
+ * Deletes an employee account profile, revokes active sessions, and removes
+ * username/employeeId loginDirectory entries. Restricted exclusively to Super Admin.
+ */
+export async function deleteEmployeeAccount(
+  actor: UserProfile,
+  target: UserProfile
+): Promise<void> {
+  if (actor.role !== 'super_admin') {
+    throw new Error('Only Super Admin can delete user accounts.');
+  }
+  if (target.uid === actor.uid) {
+    throw new Error('You cannot delete your own account.');
+  }
+  if (target.role === 'super_admin') {
+    throw new Error('Super Admin accounts cannot be deleted.');
+  }
+
+  const now = new Date().toISOString();
+  try {
+    const sessSnap = await getDocs(
+      query(
+        collection(db, 'userSessions'),
+        where('companyId', '==', COMPANY_ID),
+        where('userId', '==', target.uid),
+        where('active', '==', true)
+      )
+    );
+
+    const batch = writeBatch(db);
+    sessSnap.docs.forEach((d) => {
+      batch.update(d.ref, { active: false, endedAt: now, lastActiveAt: now });
+    });
+
+    const usernameKey = normalizeLoginKey(target.username);
+    const employeeIdKey = normalizeLoginKey(target.employeeId);
+    if (usernameKey) {
+      batch.delete(doc(db, 'loginDirectory', usernameKey));
+    }
+    if (employeeIdKey && employeeIdKey !== usernameKey) {
+      batch.delete(doc(db, 'loginDirectory', employeeIdKey));
+    }
+
+    batch.delete(doc(db, 'users', target.uid));
+    await batch.commit();
+
+    await recordSecurityActivity({
+      actor,
+      action: 'user_delete',
+      module: 'users',
+      recordId: target.uid,
+      summary: `Deleted employee account ${target.employeeId || target.uid} (${target.displayName} · ${target.email})`,
+      previousValue: `${target.role} · ${target.designation || '-'} · ${target.status || (target.active ? 'active' : 'inactive')}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${target.uid}`);
   }
 }

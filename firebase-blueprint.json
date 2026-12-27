@@ -113,6 +113,19 @@
       },
       "required": ["companyId", "userId", "sessionVersion", "active", "startedAt", "lastActiveAt"]
     },
+    "LoginDirectoryEntry": {
+      "title": "LoginDirectoryEntry",
+      "description": "Minimal login identifier mapping (username/employeeId to email) with no listing allowed",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "uid", "email", "active", "updatedAt"]
+    },
     "CompanySettings": {
       "title": "CompanySettings",
       "description": "Business identity, branding, VAT, numbering prefixes, and ERP preferences",
@@ -544,6 +557,7 @@
     "/roles/{roleId}": { "schema": "RoleTemplate", "description": "Editable RBAC role templates" },
     "/accessConfig/{companyId}": { "schema": "AccessConfig", "description": "Custom designations and approval limits" },
     "/approvalRequests/{requestId}": { "schema": "ApprovalRequest", "description": "Financial approval workflow requests" },
-    "/userSessions/{sessionId}": { "schema": "UserSession", "description": "Active employee login sessions" }
+    "/userSessions/{sessionId}": { "schema": "UserSession", "description": "Active employee login sessions" },
+    "/loginDirectory/{loginKey}": { "schema": "LoginDirectoryEntry", "description": "Username and Employee ID login resolution mapping" }
   }
 }

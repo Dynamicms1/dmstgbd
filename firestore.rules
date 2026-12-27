@@ -41,13 +41,20 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
+    function isTrustedAuth() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.firebase.sign_in_provider == 'password' && hasUserProfile())
+      );
+    }
+
     function getUserProfile() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isActiveUser() {
       return isBootstrappedSuperAdmin() || (
-        isVerified()
+        isTrustedAuth()
         && hasUserProfile()
         && getUserProfile().active == true
         && (!('status' in getUserProfile()) || getUserProfile().status == 'active')
@@ -441,9 +448,26 @@ service cloud.firestore {
       allow read: if true;
     }
 
+    // ─── Login Directory (Key Lookup Only, No Listing/Enumeration) ────
+    function isValidLoginDirectory(data) {
+      return data.keys().hasAll(['companyId', 'uid', 'email', 'active', 'updatedAt'])
+        && isCompanyDoc(data)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.active is bool
+        && isTimestampOrStr(data.updatedAt);
+    }
+
+    match /loginDirectory/{loginKey} {
+      allow get: if isValidId(loginKey);
+      allow list: if false;
+      allow create, update: if isValidId(loginKey) && isSuperAdmin() && isValidLoginDirectory(incoming());
+      allow delete: if isValidId(loginKey) && isSuperAdmin();
+    }
+
     // ─── Users (PII Isolated & RBAC Hardened) ─────────────────────────
     match /users/{userId} {
-      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin() || getRole() == 'director');
+      allow get: if isValidId(userId) && isTrustedAuth() && (request.auth.uid == userId || isAdmin() || getRole() == 'director');
       allow list: if (isAdmin() || getRole() == 'director') && isCompanyDoc(existing());
       allow create: if isValidId(userId) && isVerified() && isValidUser(incoming()) && (
         (isBootstrappedSuperAdmin() && request.auth.uid == userId && incoming().role == 'super_admin' && incoming().active == true) ||
@@ -451,7 +475,7 @@ service cloud.firestore {
         (isSuperAdmin() && incoming().role != 'super_admin') ||
         (isSuperAdmin() && request.auth.uid == userId)
       );
-      allow update: if isValidId(userId) && isVerified() && isValidUser(incoming()) && incoming().uid == existing().uid && (
+      allow update: if isValidId(userId) && isTrustedAuth() && isValidUser(incoming()) && incoming().uid == existing().uid && (
         isSuperAdmin() ||
         (isAdmin() && existing().role != 'super_admin' && incoming().role != 'super_admin' && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoURL', 'designation', 'department', 'address', 'emergencyContact', 'active', 'status', 'sessionVersion', 'updatedAt', 'updatedBy'])) ||
         (request.auth.uid == userId
@@ -460,7 +484,7 @@ service cloud.firestore {
           && (!('status' in existing()) || incoming().status == existing().status)
           && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoURL', 'lastLoginAt', 'lastLogoutAt', 'isOnline', 'mustChangePassword', 'twoFactorEnabled', 'updatedAt']))
       );
-      allow delete: if false;
+      allow delete: if isValidId(userId) && isSuperAdmin() && isCompanyDoc(existing()) && userId != request.auth.uid && existing().role != 'super_admin';
     }
 
     // ─── Role Templates (Super Admin Managed, Protected Super Admin) ──

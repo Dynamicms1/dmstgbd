@@ -6,6 +6,7 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { DMS_LOGIN_HERO_URL, DMS_LOGO_URL } from '../constants/accounts';
+import { resolveLoginEmail } from '../services/userManagementService';
 import { ShieldCheck, Lock, Mail, ArrowRight } from 'lucide-react';
 
 export function LoginScreen() {
@@ -33,9 +34,10 @@ export function LoginScreen() {
     setBusy(true);
     setMessage(null);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const loginEmail = await resolveLoginEmail(email);
+      await signInWithEmailAndPassword(auth, loginEmail, password);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Email login failed.';
+      const msg = err instanceof Error ? err.message : 'Login failed.';
       if (msg.includes('operation-not-allowed') || msg.includes('configuration-not-found')) {
         setMessage({
           type: 'info',
@@ -171,15 +173,15 @@ export function LoginScreen() {
           {mode === 'email' && (
             <form onSubmit={handleEmailLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Email Address</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Email / User ID / Username</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                   <input
-                    type="email"
+                    type="text"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@company.com"
+                    placeholder="EMP-2026-0003 / rahim / name@company.com"
                     className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                   />
                 </div>
