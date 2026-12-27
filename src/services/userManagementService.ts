@@ -170,6 +170,51 @@ export async function resolveLoginEmail(identifier: string): Promise<string> {
 }
 
 /**
+ * Ensures every existing employee profile has valid loginDirectory mappings
+ * for both username and Employee ID so login works from any phone or computer.
+ */
+export async function backfillLoginDirectory(
+  actor: UserProfile,
+  existingUsers: UserProfile[]
+): Promise<void> {
+  if (actor.role !== 'super_admin' || existingUsers.length === 0) return;
+  try {
+    const now = new Date().toISOString();
+    const batch = writeBatch(db);
+    let writes = 0;
+
+    for (const u of existingUsers) {
+      const emailNorm = safeStr((u.email || '').trim().toLowerCase(), 200);
+      if (!emailNorm || !emailNorm.includes('@') || !u.uid) continue;
+      const isActive = u.active && (!u.status || u.status === 'active');
+      const keys = Array.from(
+        new Set([normalizeLoginKey(u.username), normalizeLoginKey(u.employeeId)].filter(Boolean))
+      );
+      for (const key of keys) {
+        const ref = doc(db, 'loginDirectory', key);
+        const snap = await getDoc(ref);
+        if (!snap.exists() || snap.data().email !== emailNorm || snap.data().active !== isActive || snap.data().uid !== u.uid) {
+          batch.set(ref, {
+            companyId: COMPANY_ID,
+            uid: u.uid,
+            email: emailNorm,
+            active: isActive,
+            updatedAt: now,
+          });
+          writes++;
+        }
+      }
+    }
+
+    if (writes > 0) {
+      await batch.commit();
+    }
+  } catch (err) {
+    console.warn('Login directory sync skipped:', err);
+  }
+}
+
+/**
  * Creates a real Firebase Auth account using a secondary app instance so the
  * currently signed-in Super Admin is NEVER logged out, then saves the employee
  * profile and loginDirectory mappings in Firestore.

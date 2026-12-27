@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Check,
@@ -53,6 +53,7 @@ import {
   SPECIAL_PERMISSIONS,
 } from '../constants/permissions';
 import {
+  backfillLoginDirectory,
   changeEmployeeStatus,
   createEmployeeProfile,
   decideApprovalRequest,
@@ -99,6 +100,12 @@ export function UserManagementView() {
   const isBn = language === 'bn';
   const isSuperAdmin = profile?.role === 'super_admin';
   const isAdmin = isSuperAdmin || profile?.role === 'admin';
+
+  useEffect(() => {
+    if (profile && isSuperAdmin && users.length > 0) {
+      backfillLoginDirectory(profile, users);
+    }
+  }, [isSuperAdmin, profile?.uid, users.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [tab, setTab] = useState<TabKey>('users');
   const [search, setSearch] = useState('');

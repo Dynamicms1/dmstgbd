@@ -44,7 +44,10 @@ service cloud.firestore {
     function isTrustedAuth() {
       return isSignedIn() && (
         request.auth.token.email_verified == true ||
-        (request.auth.token.firebase.sign_in_provider == 'password' && hasUserProfile())
+        ('firebase' in request.auth.token
+          && 'sign_in_provider' in request.auth.token.firebase
+          && request.auth.token.firebase.sign_in_provider == 'password'
+          && hasUserProfile())
       );
     }
 
@@ -467,7 +470,7 @@ service cloud.firestore {
 
     // ─── Users (PII Isolated & RBAC Hardened) ─────────────────────────
     match /users/{userId} {
-      allow get: if isValidId(userId) && isTrustedAuth() && (request.auth.uid == userId || isAdmin() || getRole() == 'director');
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || (isTrustedAuth() && (isAdmin() || getRole() == 'director')));
       allow list: if (isAdmin() || getRole() == 'director') && isCompanyDoc(existing());
       allow create: if isValidId(userId) && isVerified() && isValidUser(incoming()) && (
         (isBootstrappedSuperAdmin() && request.auth.uid == userId && incoming().role == 'super_admin' && incoming().active == true) ||

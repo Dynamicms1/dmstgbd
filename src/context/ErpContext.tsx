@@ -332,12 +332,29 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
             status: resolvedStatus,
           };
           setLoginSessionVersion(loadedProfile.sessionVersion || 1);
-          await updateDoc(userRef, {
-            lastLoginAt: now,
-            isOnline: true,
-            photoURL: user.photoURL || data.photoURL || '',
-            updatedAt: now,
-          });
+          try {
+            await updateDoc(userRef, {
+              lastLoginAt: now,
+              isOnline: true,
+              photoURL: user.photoURL || data.photoURL || '',
+              updatedAt: now,
+            });
+          } catch (updErr) {
+            console.warn('Login presence update skipped:', updErr);
+          }
+        } else if (!user.emailVerified && !isBootstrappedAdmin) {
+          // Email/Password account exists in Firebase Auth, but has no linked users/{uid} profile doc
+          // (e.g., created with an older random ID before Auth UID linking).
+          const isBnLang = localStorage.getItem('dms_lang') === 'bn';
+          notify(
+            isBnLang
+              ? 'এই লগিন অ্যাকাউন্টটি কোনো ERP প্রোফাইলের সাথে লিংক করা নেই। Super Admin কে User Management থেকে এটি ডিলিট করে পাসওয়ার্ডসহ পুনরায় তৈরি করতে বলুন।'
+              : 'This login account is not linked to an ERP profile yet. Ask Super Admin to delete and recreate this user in User Management with a Login Password.',
+            'error'
+          );
+          await signOut(auth).catch(() => {});
+          setProfile(null);
+          return;
         } else {
           loadedProfile = {
             uid: user.uid,
@@ -392,7 +409,13 @@ export function ErpProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         console.error('Auth profile sync error:', err);
-        notify('Could not synchronize user profile with database.', 'error');
+        const detail = err instanceof Error ? err.message : '';
+        notify(
+          detail && detail.length < 140
+            ? `Could not synchronize user profile: ${detail}`
+            : 'Could not synchronize user profile with database.',
+          'error'
+        );
       } finally {
         setAuthReady(true);
       }
