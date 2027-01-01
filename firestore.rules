@@ -83,7 +83,7 @@ service cloud.firestore {
     }
 
     function canManageProducts() {
-      return getRole() in ['super_admin', 'admin', 'manager', 'inventory', 'purchase'];
+      return getRole() in ['super_admin', 'admin', 'director', 'manager', 'inventory', 'purchase'];
     }
 
     function canSell() {

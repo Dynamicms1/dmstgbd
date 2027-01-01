@@ -34,7 +34,7 @@ export function ProductsView() {
     description: '',
   });
 
-  const canEdit = ['super_admin', 'admin', 'manager', 'inventory', 'purchase'].includes(profile?.role || '');
+  const canEdit = ['super_admin', 'admin', 'director', 'manager', 'inventory', 'purchase'].includes(profile?.role || '');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
