@@ -116,7 +116,11 @@ export function DashboardView() {
       (s, p) => s + Math.max(0, p.currentStock || 0) * Math.max(0, p.purchasePricePaisa || 0),
       0
     );
-    const lowStockCount = products.filter((p) => p.active && p.currentStock <= (p.minStock || settings.lowStockThreshold)).length;
+    const lowStockCount = products.filter((p) => {
+      if (!p.active) return false;
+      const threshold = p.minStock ?? settings.lowStockThreshold;
+      return threshold > 0 && p.currentStock <= threshold;
+    }).length;
 
     const thresholdDate = new Date();
     thresholdDate.setDate(thresholdDate.getDate() + (settings.expiryAlertDays || 90));
@@ -517,7 +521,11 @@ export function DashboardView() {
               </thead>
               <tbody>
                 {products
-                  .filter((p) => p.currentStock <= (p.minStock || settings.lowStockThreshold))
+                  .filter((p) => {
+                    if (!p.active) return false;
+                    const threshold = p.minStock ?? settings.lowStockThreshold;
+                    return threshold > 0 && p.currentStock <= threshold;
+                  })
                   .slice(0, 6)
                   .map((p) => (
                     <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
@@ -529,7 +537,11 @@ export function DashboardView() {
                       <td className="py-2.5 px-4 text-right tabular-nums text-slate-500">{p.minStock}</td>
                     </tr>
                   ))}
-                {products.filter((p) => p.currentStock <= (p.minStock || settings.lowStockThreshold)).length === 0 && (
+                {products.filter((p) => {
+                  if (!p.active) return false;
+                  const threshold = p.minStock ?? settings.lowStockThreshold;
+                  return threshold > 0 && p.currentStock <= threshold;
+                }).length === 0 && (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-slate-400">All products are above minimum stock levels.</td>
                   </tr>

@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
-import { Download } from 'lucide-react';
+import { Download, RotateCcw, X } from 'lucide-react';
 import { useErp } from '../context/ErpContext';
 import { COMPANY_ID, db } from '../firebase';
 import { ROLE_LABELS } from '../constants/accounts';
 import { UserRole } from '../types/erp';
 import { formatBDT, formatDateDDMMYYYY, formatDateTimeDDMMYYYY, todayISO } from '../utils/formatters';
 import { exportTableToPdf, exportToCsv, exportToExcel } from '../utils/exporters';
+import { resetDemoDataForLiveLaunch } from '../services/erpService';
 import { recordSecurityActivity } from '../services/userManagementService';
 
 export function ReportsView() {
@@ -193,7 +194,11 @@ export function NotificationsView() {
     const expISO = expLimit.toISOString().slice(0, 10);
 
     products
-      .filter((p) => p.active && p.currentStock <= (p.minStock || settings.lowStockThreshold))
+      .filter((p) => {
+        if (!p.active) return false;
+        const threshold = p.minStock ?? settings.lowStockThreshold;
+        return threshold > 0 && p.currentStock <= threshold;
+      })
       .forEach((p) => {
         out.push({ level: p.currentStock === 0 ? 'high' : 'medium', title: `Low Stock: ${p.name}`, detail: `Current: ${p.currentStock} ${p.unit} (Min: ${p.minStock})` });
       });
@@ -351,7 +356,12 @@ export function AuditLogsView() {
 }
 
 export function BackupView() {
-  const { accounts, products, batches, customers, suppliers, sales, purchases, receipts, payments, expenses, journals, machines, serviceOrders, profile, hasPermission, notify } = useErp();
+  const { accounts, products, batches, customers, suppliers, sales, purchases, receipts, payments, expenses, journals, machines, serviceOrders, profile, language, hasPermission, refreshAll, notify } = useErp();
+  const isSuperAdmin = profile?.role === 'super_admin';
+  const isBn = language === 'bn';
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [confirmText, setConfirmText] = useState('');
+  const [resetting, setResetting] = useState(false);
 
   const handleJsonBackup = () => {
     if (!hasPermission('access_backup')) {
@@ -381,23 +391,112 @@ export function BackupView() {
     notify('Full JSON backup downloaded from live Firestore records.', 'success');
   };
 
+  const handleConfirmLiveReset = async () => {
+    if (!profile || !isSuperAdmin || confirmText.trim().toUpperCase() !== 'RESET') return;
+    setResetting(true);
+    try {
+      const res = await resetDemoDataForLiveLaunch(profile);
+      await refreshAll();
+      setShowResetModal(false);
+      setConfirmText('');
+      notify(
+        isBn
+          ? `লাইভ রিসেট সম্পন্ন হয়েছে! ${res.deletedTransactions} টি ডেমো লেনদেন মুছে ফেলা হয়েছে এবং ${res.resetProducts} টি প্রোডাক্ট ঠিক রেখে স্টক ও ব্যালেন্স 0 করা হয়েছে।`
+          : `Live reset complete! Cleared ${res.deletedTransactions} demo records; zeroed ${res.resetAccounts} accounts, ${res.resetParties} parties, and stock for ${res.resetProducts} products (catalog kept).`,
+        'success'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Live reset failed.', 'error');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 max-w-2xl space-y-4 text-xs">
-      <h3 className="text-base font-semibold">Database Backup &amp; Export</h3>
-      <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-        Download a complete snapshot of your live Firestore collections as JSON or export individual Excel/CSV tables from the Reports module. For automated nightly cloud backups, enable scheduled Firestore exports in Google Cloud Console.
-      </p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 tabular-nums text-slate-600 dark:text-slate-400 py-2">
-        <div>Accounts: <strong>{accounts.length}</strong></div>
-        <div>Products: <strong>{products.length}</strong></div>
-        <div>Customers: <strong>{customers.length}</strong></div>
-        <div>Suppliers: <strong>{suppliers.length}</strong></div>
-        <div>Sales: <strong>{sales.length}</strong></div>
-        <div>Journals: <strong>{journals.length}</strong></div>
+    <div className="space-y-4 max-w-2xl">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 text-xs">
+        <h3 className="text-base font-semibold">Database Backup &amp; Export</h3>
+        <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+          Download a complete snapshot of your live Firestore collections as JSON or export individual Excel/CSV tables from the Reports module. For automated nightly cloud backups, enable scheduled Firestore exports in Google Cloud Console.
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 tabular-nums text-slate-600 dark:text-slate-400 py-2">
+          <div>Accounts: <strong>{accounts.length}</strong></div>
+          <div>Products: <strong>{products.length}</strong></div>
+          <div>Customers: <strong>{customers.length}</strong></div>
+          <div>Suppliers: <strong>{suppliers.length}</strong></div>
+          <div>Sales: <strong>{sales.length}</strong></div>
+          <div>Journals: <strong>{journals.length}</strong></div>
+        </div>
+        <button onClick={handleJsonBackup} className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#0B2545] text-white font-medium rounded-lg cursor-pointer">
+          <Download className="w-4 h-4" /> Download Complete JSON Backup
+        </button>
       </div>
-      <button onClick={handleJsonBackup} className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#0B2545] text-white font-medium rounded-lg cursor-pointer">
-        <Download className="w-4 h-4" /> Download Complete JSON Backup
-      </button>
+
+      {isSuperAdmin && (
+        <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900 rounded-xl p-6 space-y-3 text-xs">
+          <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">
+            {isBn ? 'ডেমো ডেটা রিসেট (নতুন লাইভ শুরুর জন্য)' : 'Reset Demo Data for Live Launch'}
+          </h3>
+          <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+            {isBn
+              ? 'এটি Cash in Hand, Supplier Payables, Customer Receivables, Inventory Value, Low Stock এবং সকল ডেমো লেনদেন (Sales, Purchases, Payments, Expenses, Journals, Batches) 0 করে দেবে। আপনার যোগ করা সব Products (নাম, SKU, দাম), Customers, Suppliers ও Users ঠিক থাকবে—শুধু প্রোডাক্টের স্টক 0 হবে।'
+              : 'Clears all demo transactions (sales, purchases, receipts, payments, expenses, journals, batches) and resets Cash in Hand, Supplier Payables, Customer Receivables, Inventory Value, and Low Stock to 0. All added Products (names, SKUs, prices), Customers, Suppliers, and Users are preserved with 0 stock quantity.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => { setConfirmText(''); setShowResetModal(true); }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+            {isBn ? 'সব ব্যালেন্স ও স্টক জিরো করুন' : 'Reset Balances & Stock to Zero'}
+          </button>
+        </div>
+      )}
+
+      {showResetModal && isSuperAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900 rounded-xl w-full max-w-md p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-red-600">
+                {isBn ? 'ডেমো ডেটা রিসেট নিশ্চিত করুন' : 'Confirm Live-Launch Reset'}
+              </h3>
+              <button type="button" onClick={() => setShowResetModal(false)} className="p-1 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p>
+                {isBn
+                  ? 'আগে চাইলে উপরের "Download Complete JSON Backup" বাটন দিয়ে একটি ব্যাকআপ রেখে নিন। নিশ্চিত করতে নিচের বক্সে RESET লিখুন।'
+                  : 'You can download a JSON backup first. To confirm clearing demo transactions and resetting all balances & product stock to 0 (keeping all products), type RESET below.'}
+              </p>
+              <input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder="RESET"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer"
+              >
+                {isBn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={resetting || confirmText.trim().toUpperCase() !== 'RESET'}
+                onClick={handleConfirmLiveReset}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer disabled:opacity-50"
+              >
+                {resetting ? (isBn ? 'রিসেট হচ্ছে...' : 'Resetting...') : (isBn ? 'হ্যাঁ, জিরো করুন' : 'Confirm Reset')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

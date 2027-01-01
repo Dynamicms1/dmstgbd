@@ -521,7 +521,7 @@ service cloud.firestore {
           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'decidedBy', 'decidedByName', 'decidedAt', 'decisionReason', 'isOverride', 'updatedAt'])) ||
           (canReviewApprovals() && existing().requestedBy != request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'decidedBy', 'decidedByName', 'decidedAt', 'decisionReason', 'updatedAt']))
         );
-      allow delete: if false;
+      allow delete: if isValidId(requestId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Active User Sessions ─────────────────────────────────────────
@@ -589,7 +589,7 @@ service cloud.firestore {
       allow list: if isStaff() && isCompanyDoc(existing());
       allow create: if isValidId(batchId) && canManageProducts() && isValidBatch(incoming());
       allow update: if isValidId(batchId) && isValidBatch(incoming()) && isCompanyDoc(existing()) && (canManageProducts() || canSell());
-      allow delete: if false;
+      allow delete: if isValidId(batchId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Stock Movements (Immutable Ledger) ───────────────────────────
@@ -597,7 +597,8 @@ service cloud.firestore {
       allow get: if isValidId(movementId) && isStaff() && (resource == null || isCompanyDoc(existing()));
       allow list: if isStaff() && isCompanyDoc(existing());
       allow create: if isValidId(movementId) && (canManageProducts() || canSell()) && isValidStockMovement(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(movementId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Customers ────────────────────────────────────────────────────
@@ -627,7 +628,7 @@ service cloud.firestore {
         && incoming().invoiceNumber == existing().invoiceNumber
         && incoming().receiptNumber == existing().receiptNumber
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy']);
-      allow delete: if false;
+      allow delete: if isValidId(saleId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Purchases ────────────────────────────────────────────────────
@@ -637,7 +638,7 @@ service cloud.firestore {
       allow create: if isValidId(purchaseId) && canPurchase() && isValidPurchase(incoming());
       allow update: if isValidId(purchaseId) && canPurchase() && isValidPurchase(incoming()) && isCompanyDoc(existing())
         && incoming().invoiceNumber == existing().invoiceNumber;
-      allow delete: if false;
+      allow delete: if isValidId(purchaseId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Money Receipts (Immutable Number & Amounts) ──────────────────
@@ -650,7 +651,7 @@ service cloud.firestore {
         && incoming().paidPaisa == existing().paidPaisa
         && incoming().printCount == existing().printCount + 1
         && incoming().diff(existing()).affectedKeys().hasOnly(['printCount', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isValidId(receiptId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Payments ─────────────────────────────────────────────────────
@@ -661,7 +662,7 @@ service cloud.firestore {
       allow update: if isValidId(paymentId) && canAccount() && isValidPayment(incoming()) && isCompanyDoc(existing())
         && incoming().amountPaisa == existing().amountPaisa
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy']);
-      allow delete: if false;
+      allow delete: if isValidId(paymentId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Income & Expenses ────────────────────────────────────────────
@@ -672,7 +673,7 @@ service cloud.firestore {
       allow update: if isValidId(expenseId) && canAccount() && isValidExpense(incoming()) && isCompanyDoc(existing())
         && incoming().amountPaisa == existing().amountPaisa
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy']);
-      allow delete: if false;
+      allow delete: if isValidId(expenseId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Double-Entry Journal Entries (Strictly Balanced & Immutable) ──
@@ -688,7 +689,7 @@ service cloud.firestore {
         && incoming().totalDebitPaisa == existing().totalDebitPaisa
         && incoming().totalCreditPaisa == existing().totalCreditPaisa
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reversedByEntryId', 'updatedAt', 'updatedBy']);
-      allow delete: if false;
+      allow delete: if isValidId(entryId) && isSuperAdmin() && isCompanyDoc(existing());
     }
 
     // ─── Machinery Assets & Service Orders ────────────────────────────

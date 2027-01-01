@@ -2058,3 +2058,130 @@ export async function fetchCollectionList<T>(colName: string, orderField = 'crea
     }
   }
 }
+
+/**
+ * Super Admin live-launch reset:
+ * Clears demo transactions (sales, purchases, receipts, payments, expenses, journals,
+ * batches, stock movements, approval requests) and resets all account balances,
+ * customer/supplier balances, and product stock & min-stock quantities to 0.
+ * Preserves ALL added products (names, SKUs, categories, prices, units), customers,
+ * suppliers, Chart of Accounts, users, roles, settings, and audit logs.
+ */
+export async function resetDemoDataForLiveLaunch(actor: UserProfile): Promise<{
+  deletedTransactions: number;
+  resetProducts: number;
+  resetAccounts: number;
+  resetParties: number;
+}> {
+  if (actor.role !== 'super_admin') {
+    throw new Error('Only Super Admin can reset demo data.');
+  }
+
+  const now = new Date().toISOString();
+  const clearCollections = [
+    'sales',
+    'purchases',
+    'receipts',
+    'payments',
+    'expenses',
+    'journalEntries',
+    'inventoryBatches',
+    'stockMovements',
+    'approvalRequests',
+  ];
+
+  let batch = writeBatch(db);
+  let ops = 0;
+  const commitIfNeeded = async (force = false) => {
+    if (ops >= 400 || (force && ops > 0)) {
+      await batch.commit();
+      batch = writeBatch(db);
+      ops = 0;
+    }
+  };
+
+  let deletedTransactions = 0;
+  for (const colName of clearCollections) {
+    const snap = await getDocs(
+      query(collection(db, colName), where('companyId', '==', COMPANY_ID))
+    );
+    for (const d of snap.docs) {
+      batch.delete(d.ref);
+      ops++;
+      deletedTransactions++;
+      await commitIfNeeded();
+    }
+  }
+
+  const accountsSnap = await getDocs(
+    query(collection(db, 'accounts'), where('companyId', '==', COMPANY_ID))
+  );
+  let resetAccounts = 0;
+  for (const d of accountsSnap.docs) {
+    batch.update(d.ref, {
+      balancePaisa: 0,
+      openingBalancePaisa: 0,
+      updatedAt: now,
+    });
+    ops++;
+    resetAccounts++;
+    await commitIfNeeded();
+  }
+
+  const customersSnap = await getDocs(
+    query(collection(db, 'customers'), where('companyId', '==', COMPANY_ID))
+  );
+  let resetParties = 0;
+  for (const d of customersSnap.docs) {
+    batch.update(d.ref, {
+      currentBalancePaisa: 0,
+      openingBalancePaisa: 0,
+      updatedAt: now,
+    });
+    ops++;
+    resetParties++;
+    await commitIfNeeded();
+  }
+
+  const suppliersSnap = await getDocs(
+    query(collection(db, 'suppliers'), where('companyId', '==', COMPANY_ID))
+  );
+  for (const d of suppliersSnap.docs) {
+    batch.update(d.ref, {
+      currentBalancePaisa: 0,
+      openingBalancePaisa: 0,
+      updatedAt: now,
+    });
+    ops++;
+    resetParties++;
+    await commitIfNeeded();
+  }
+
+  const productsSnap = await getDocs(
+    query(collection(db, 'products'), where('companyId', '==', COMPANY_ID))
+  );
+  let resetProducts = 0;
+  for (const d of productsSnap.docs) {
+    batch.update(d.ref, {
+      currentStock: 0,
+      minStock: 0,
+      updatedAt: now,
+      updatedBy: actor.uid,
+    });
+    ops++;
+    resetProducts++;
+    await commitIfNeeded();
+  }
+
+  await commitIfNeeded(true);
+
+  await logAudit(
+    actor,
+    'LIVE_RESET',
+    'settings',
+    COMPANY_ID,
+    `Live launch reset: cleared ${deletedTransactions} demo records; zeroed ${resetAccounts} accounts, ${resetParties} parties, and ${resetProducts} products (catalog preserved)`
+  );
+
+  return { deletedTransactions, resetProducts, resetAccounts, resetParties };
+}
